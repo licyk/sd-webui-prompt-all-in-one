@@ -1,5 +1,19 @@
 from modules import script_callbacks, extra_networks, prompt_parser, sd_models
-from modules.sd_hijack import model_hijack
+try:
+    from modules.sd_hijack import model_hijack
+    get_prompt_lengths = model_hijack.get_prompt_lengths
+except ImportError:
+    def get_prompt_lengths(clip, text):
+        if clip is None:
+            return "-", "-"
+
+        if hasattr(clip, 'get_token_count'):
+            token_count = clip.get_token_count(text)
+        else:
+            _, token_count = clip.process_texts([text])
+
+        return token_count, clip.get_target_prompt_token_count(token_count)
+
 from functools import partial, reduce
 
 
@@ -31,10 +45,10 @@ def get_token_counter(text, steps):
 
         if forge:
             cond_stage_model = sd_models.model_data.sd_model.cond_stage_model
-            token_count, max_length = max([model_hijack.get_prompt_lengths(prompt,cond_stage_model) for prompt in prompts],
+            token_count, max_length = max([get_prompt_lengths(prompt,cond_stage_model) for prompt in prompts],
                                         key=lambda args: args[0])
         else:
-            token_count, max_length = max([model_hijack.get_prompt_lengths(prompt) for prompt in prompts],
+            token_count, max_length = max([get_prompt_lengths(prompt) for prompt in prompts],
                                         key=lambda args: args[0])
 
         return {"token_count": token_count, "max_length": max_length}

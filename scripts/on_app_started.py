@@ -1,6 +1,7 @@
 import gradio as gr
 import os
 import sys
+from threading import Lock
 from pathlib import Path
 from modules import script_callbacks, extra_networks, prompt_parser
 from fastapi import FastAPI, Body, Request, Response
@@ -56,9 +57,20 @@ except Exception as e:
     pass
 
 
-def on_app_started(_: gr.Blocks, app: FastAPI):
-    hi = History()
+_history = None
+_history_lock = Lock()
 
+
+def _get_history():
+    global _history
+    if _history is None:
+        with _history_lock:
+            if _history is None:
+                _history = History()
+    return _history
+
+
+def _register_api_routes(app: FastAPI):
     @app.get("/physton_prompt/get_version")
     async def _get_version():
         return {
@@ -75,10 +87,15 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
     @app.get("/physton_prompt/get_config")
     async def _get_config():
         return {
-            'i18n': get_i18n(True),
-            'translate_apis': get_translate_apis(True),
-            'packages_state': get_packages_state(),
+            'i18n': get_i18n(),
+            'translate_apis': get_translate_apis(),
             'python': sys.executable,
+        }
+
+    @app.get("/physton_prompt/get_packages_state")
+    def _get_packages_state():
+        return {
+            'packages_state': get_packages_state(),
         }
 
     @app.post("/physton_prompt/install_package")
@@ -190,11 +207,11 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
 
     @app.get("/physton_prompt/get_histories")
     async def _get_histories(type: str):
-        return {"histories": hi.get_histories(type)}
+        return {"histories": _get_history().get_histories(type)}
 
     @app.get("/physton_prompt/get_favorites")
     async def _get_favorites(type: str):
-        return {"favorites": hi.get_favorites(type)}
+        return {"favorites": _get_history().get_favorites(type)}
 
     @app.post("/physton_prompt/push_history")
     async def _push_history(request: Request):
@@ -205,7 +222,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'tags'})}
         if 'prompt' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'prompt'})}
-        hi.push_history(data['type'], data['tags'], data['prompt'], data.get('name', ''))
+        _get_history().push_history(data['type'], data['tags'], data['prompt'], data.get('name', ''))
         return {"success": True}
 
     @app.post("/physton_prompt/push_favorite")
@@ -217,7 +234,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'tags'})}
         if 'prompt' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'prompt'})}
-        hi.push_favorite(data['type'], data['tags'], data['prompt'], data.get('name', ''))
+        _get_history().push_favorite(data['type'], data['tags'], data['prompt'], data.get('name', ''))
         return {"success": True}
 
     @app.post("/physton_prompt/move_up_favorite")
@@ -227,7 +244,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'type'})}
         if 'id' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
-        return {"success": hi.move_up_favorite(data['type'], data['id'])}
+        return {"success": _get_history().move_up_favorite(data['type'], data['id'])}
 
     @app.post("/physton_prompt/move_down_favorite")
     async def _move_down_favorite(request: Request):
@@ -236,11 +253,11 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'type'})}
         if 'id' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
-        return {"success": hi.move_down_favorite(data['type'], data['id'])}
+        return {"success": _get_history().move_down_favorite(data['type'], data['id'])}
 
     @app.get("/physton_prompt/get_latest_history")
     async def _get_latest_history(type: str):
-        return {"history": hi.get_latest_history(type)}
+        return {"history": _get_history().get_latest_history(type)}
 
     @app.post("/physton_prompt/set_history")
     async def _set_history(request: Request):
@@ -255,7 +272,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'prompt'})}
         if 'name' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'name'})}
-        return {"success": hi.set_history(data['type'], data['id'], data['tags'], data['prompt'], data['name'])}
+        return {"success": _get_history().set_history(data['type'], data['id'], data['tags'], data['prompt'], data['name'])}
 
     @app.post("/physton_prompt/set_history_name")
     async def _set_history_name(request: Request):
@@ -266,7 +283,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
         if 'name' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'name'})}
-        return {"success": hi.set_history_name(data['type'], data['id'], data['name'])}
+        return {"success": _get_history().set_history_name(data['type'], data['id'], data['name'])}
 
     @app.post("/physton_prompt/set_favorite_name")
     async def _set_favorite_name(request: Request):
@@ -277,7 +294,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
         if 'name' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'name'})}
-        return {"success": hi.set_favorite_name(data['type'], data['id'], data['name'])}
+        return {"success": _get_history().set_favorite_name(data['type'], data['id'], data['name'])}
 
     @app.post("/physton_prompt/dofavorite")
     async def _dofavorite(request: Request):
@@ -286,7 +303,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'type'})}
         if 'id' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
-        return {"success": hi.dofavorite(data['type'], data['id'])}
+        return {"success": _get_history().dofavorite(data['type'], data['id'])}
 
     @app.post("/physton_prompt/unfavorite")
     async def _unfavorite(request: Request):
@@ -295,7 +312,7 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'type'})}
         if 'id' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
-        return {"success": hi.unfavorite(data['type'], data['id'])}
+        return {"success": _get_history().unfavorite(data['type'], data['id'])}
 
     @app.post("/physton_prompt/delete_history")
     async def _delete_history(request: Request):
@@ -304,14 +321,14 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
             return {"success": False, "message": get_lang('is_required', {'0': 'type'})}
         if 'id' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'id'})}
-        return {"success": hi.remove_history(data['type'], data['id'])}
+        return {"success": _get_history().remove_history(data['type'], data['id'])}
 
     @app.post("/physton_prompt/delete_histories")
     async def _delete_histories(request: Request):
         data = await request.json()
         if 'type' not in data:
             return {"success": False, "message": get_lang('is_required', {'0': 'type'})}
-        return {"success": hi.remove_histories(data['type'])}
+        return {"success": _get_history().remove_histories(data['type'])}
 
     @app.post("/physton_prompt/translate")
     async def _translate(request: Request):
@@ -393,12 +410,19 @@ def on_app_started(_: gr.Blocks, app: FastAPI):
     async def _get_group_tags(lang: str):
         return {"tags": get_group_tags(lang)}
 
+
+def _initialize_optional_services():
     try:
         translate_api = Storage.get('translateApi')
         if translate_api == 'mbart50':
             mbart50_initialize()
     except Exception:
         pass
+
+
+def on_app_started(_: gr.Blocks, app: FastAPI):
+    _register_api_routes(app)
+    _initialize_optional_services()
 
 
 try:

@@ -1,6 +1,25 @@
 import axios from "axios"
 import common from "@/utils/common";
 
+const CONFIG_RETRY_TIMEOUT = 20000
+const CONFIG_RETRY_INITIAL_DELAY = 250
+const CONFIG_RETRY_MAX_DELAY = 2000
+const CONFIG_REQUEST_TIMEOUT = 3000
+
+function sleep(timeout) {
+    return new Promise(resolve => setTimeout(resolve, timeout))
+}
+
+function isRetryableConfigError(error) {
+    if (!axios.isAxiosError(error)) {
+        return false
+    }
+    if (!error.response) {
+        return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error.code)
+    }
+    return [404, 408, 502, 503, 504].includes(error.response.status)
+}
+
 export default class GradioAPI {
     apiBaseURL = "";
 
@@ -23,8 +42,46 @@ export default class GradioAPI {
         return (await this.api.get("/get_remote_versions", {params: {page, per_page}})).data.versions
     }
 
-    async getConfig() {
-        return (await this.api.get("/get_config")).data
+    async getConfig(config = {}) {
+        return (await this.api.get("/get_config", config)).data
+    }
+
+    async getPackagesState() {
+        return (await this.api.get("/get_packages_state")).data.packages_state
+    }
+
+    async getConfigWithRetry() {
+        const deadline = Date.now() + CONFIG_RETRY_TIMEOUT
+        let delay = CONFIG_RETRY_INITIAL_DELAY
+        let lastError
+
+        while (Date.now() < deadline) {
+            const remaining = deadline - Date.now()
+
+            try {
+                return await this.getConfig({
+                    timeout: Math.min(CONFIG_REQUEST_TIMEOUT, remaining),
+                })
+            } catch (error) {
+                lastError = error
+                if (!isRetryableConfigError(error)) {
+                    throw error
+                }
+
+                const retryRemaining = deadline - Date.now()
+                if (retryRemaining <= 0) {
+                    throw error
+                }
+
+                const jitter = Math.floor(Math.random() * Math.max(1, delay * 0.2))
+                const retryDelay = Math.min(delay + jitter, retryRemaining)
+                console.warn(`Backend API is not ready; retrying in ${retryDelay}ms.`, error)
+                await sleep(retryDelay)
+                delay = Math.min(delay * 2, CONFIG_RETRY_MAX_DELAY)
+            }
+        }
+
+        throw lastError
     }
 
     async installPackage(name, _package) {
